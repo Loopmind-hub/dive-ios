@@ -1,0 +1,74 @@
+name: Dive P0 build checks
+on:
+  push:
+    branches: [dive-p0-build-check]
+permissions:
+  contents: read
+jobs:
+  stardive-ios:
+    if: >-
+      github.repository == 'Loopmind-hub/dive-ios' &&
+      github.ref == 'refs/heads/dive-p0-build-check' &&
+      github.event.created == true && github.actor_id == '206980066' &&
+      github.run_attempt == 1
+    runs-on: xcode-27
+    timeout-minutes: 12
+    steps:
+      - name: Verify pinned upstream Stardive unsigned app and widget
+        shell: bash
+        run: |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0
+          pin=815b8255fb0d6743f9f96d72a867d6915a1f0058
+          scratch="$(mktemp -d "$RUNNER_TEMP/stardive-p0.XXXXXXXX")"
+          export STARDIVE_P0_SCRATCH="$scratch"
+          trap 'rm -rf -- "$STARDIVE_P0_SCRATCH"' EXIT
+          mkdir -p "$scratch/source" "$scratch/tools" "$scratch/home" "$scratch/tmp"
+          export HOME="$scratch/home" CFFIXED_USER_HOME="$scratch/home" TMPDIR="$scratch/tmp"
+          export DEVELOPER_DIR=/Applications/Xcode_27.0.app/Contents/Developer
+          /usr/bin/xcodebuild -version | /usr/bin/grep -E '^Xcode 27\.0$'
+          test "$(/usr/bin/xcrun --sdk iphoneos --show-sdk-version)" = 27.0
+          git -C "$scratch/source" init --quiet
+          git -C "$scratch/source" fetch --quiet --no-tags --depth=1 https://github.com/DanielOu1208/stardive.git "$pin"
+          test "$(git -C "$scratch/source" rev-parse FETCH_HEAD)" = "$pin"
+          git -C "$scratch/source" checkout --quiet --detach "$pin"
+          test -z "$(git -C "$scratch/source" status --porcelain)"
+          /usr/bin/curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-time 80 --max-filesize 6000000 --output "$scratch/xcodegen.zip" https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip
+          printf '%s  %s\n' 85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b "$scratch/xcodegen.zip" | /usr/bin/shasum -a 256 -c -
+          /usr/bin/ditto -x -k "$scratch/xcodegen.zip" "$scratch/tools"
+          xcodegen="$scratch/tools/xcodegen/bin/xcodegen"
+          printf '%s  %s\n' d89afcc689615bfd22b84f36c429d873a636884f5c5576db8b1004d2d3c3f663 "$xcodegen" | /usr/bin/shasum -a 256 -c -
+          cd "$scratch/source"
+          "$xcodegen" generate
+          /usr/bin/xcodebuild -project Stardive.xcodeproj -scheme Stardive -configuration Debug -destination 'generic/platform=iOS' -sdk iphoneos27.0 -derivedDataPath "$scratch/derived" -clonedSourcePackagesDirPath "$scratch/packages" -disableAutomaticPackageResolution -skipPackageUpdates CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO DEVELOPMENT_TEAM= build
+          app="$scratch/derived/Build/Products/Debug-iphoneos/Stardive.app"
+          widget="$app/PlugIns/StardiveWidgets.appex"
+          test -f "$app/Stardive"
+          test ! -e "$app/_CodeSignature"
+          test -f "$widget/StardiveWidgets"
+          test ! -e "$widget/_CodeSignature"
+          /usr/bin/plutil -lint "$app/Info.plist" "$widget/Info.plist"
+          printf '%s\n' 'Pinned Stardive unsigned app and widget verified; no install or artifact upload.'
+  freefall-mac:
+    if: >-
+      github.repository == 'Loopmind-hub/dive-ios' &&
+      github.ref == 'refs/heads/dive-p0-build-check' &&
+      github.event.created == true && github.actor_id == '206980066' &&
+      github.run_attempt == 1
+    runs-on: xcode-27
+    timeout-minutes: 12
+    steps:
+      - name: Verify pinned FreeFall Mac app using offline wheels
+        shell: bash
+        run: |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
+          scratch="$(mktemp -d "$RUNNER_TEMP/freefall-recipe.XXXXXXXX")"
+          trap 'rm -rf -- "$scratch"' EXIT
+          git -C "$scratch" init --quiet
+          git -C "$scratch" fetch --quiet --no-tags --depth=1 https://github.com/Loopmind-hub/dive-ios.git "$GITHUB_SHA"
+          test "$(git -C "$scratch" rev-parse FETCH_HEAD)" = "$GITHUB_SHA"
+          git -C "$scratch" show 'FETCH_HEAD:.github/dive-p0/freefall.sh' > "$scratch/freefall.sh"
+          git -C "$scratch" show 'FETCH_HEAD:.github/dive-p0/freefall-wheels.json' > "$scratch/freefall-wheels.json"
+          /bin/bash "$scratch/freefall.sh" "$scratch/freefall-wheels.json" 48daee5ddef2d792887c17848f80172fb0d68cf91f810f5c9341cfc116352070
