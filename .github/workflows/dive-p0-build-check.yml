@@ -53,7 +53,9 @@ jobs:
     if: >-
       github.repository == 'Loopmind-hub/dive-ios' &&
       github.ref == 'refs/heads/dive-p0-build-check' &&
-      github.event.created == true && github.actor_id == '206980066' &&
+      github.event.created == false &&
+      github.event.before == 'bd6f4aaad50c71f436b3c79eef1b8659d86b973f' &&
+      github.actor_id == '206980066' &&
       github.run_attempt == 1
     runs-on: xcode-27
     timeout-minutes: 12

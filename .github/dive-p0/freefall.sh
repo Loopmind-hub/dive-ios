@@ -9,8 +9,9 @@ dev=/Applications/Xcode_27.0.app/Contents/Developer
 DEVELOPER_DIR="$dev" /usr/bin/xcodebuild -version | /usr/bin/grep -Fx 'Build version 27A266a'
 DEVELOPER_DIR="$dev" /usr/bin/xcrun --sdk macosx27.0 --show-sdk-path >/dev/null
 work=$(/usr/bin/mktemp -d "${RUNNER_TEMP:?}/dive-freefall.XXXXXXXX")
-trap '/bin/rm -rf -- "$work"' EXIT
-/bin/mkdir "$work/source" "$work/home" "$work/tmp" "$work/wheels"
+# This dedicated runner is disposable. Leave mounted Xcode assets in HOME intact.
+trap '/bin/rm -rf -- "$work/source" "$work/wheels" "$work/tools" || true' EXIT
+/bin/mkdir "$work/source" "$work/home" "$work/tmp" "$work/wheels" "$work/tools"
 export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
 /usr/bin/git -C "$work/source" init --quiet
 /usr/bin/git -C "$work/source" fetch --quiet --no-tags --depth=1 https://github.com/walidboulanouar/freefall.git "$pin"
@@ -44,7 +45,23 @@ signal.alarm(0)
 print('54 checksum-verified offline wheels staged.')
 PY
 cd "$work/source"
-build_path="${py%/*}:/usr/bin:/bin:/usr/sbin:/sbin"
+# SwiftPM cannot initialize a nested sandbox under the outer network-deny policy.
+# Route only the exact stock bundle.sh build calls through this job-local shim.
+cat > "$work/tools/swift" <<'SWIFT_SHIM'
+#!/bin/bash
+set -euo pipefail
+swift=/Applications/Xcode_27.0.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swift
+if [[ $# == 1 && "$1" == --version ]]; then exec "$swift" --version; fi
+[[ "${1-} ${2-} ${3-}" == 'build -c release' ]] || exit 64
+case "${4-}:${5-}:$#" in
+  --product:FreefallApp:5|--product:FixtureApp:5|--product:freefall-client:5|--show-bin-path::4) ;;
+  *) exit 64 ;;
+esac
+shift
+exec "$swift" build --disable-sandbox "$@"
+SWIFT_SHIM
+/bin/chmod 700 "$work/tools/swift"
+build_path="$work/tools:${py%/*}:/usr/bin:/bin:/usr/sbin:/sbin"
 if PATH="$build_path" command -v uv >/dev/null; then echo 'Unexpected uv: refusing alternate installer path'; exit 1; fi
 /usr/bin/sandbox-exec -p '(version 1) (allow default) (deny network*)' /usr/bin/env -i PATH="$build_path" HOME="$work/home" CFFIXED_USER_HOME="$work/home" TMPDIR="$work/tmp" DEVELOPER_DIR="$dev" PIP_CONFIG_FILE=/dev/null PIP_NO_INDEX=1 PIP_FIND_LINKS="$work/wheels" PIP_DISABLE_PIP_VERSION_CHECK=1 PIP_NO_CACHE_DIR=1 /usr/bin/make app-adhoc
 for bin in app/build/Freefall.app app/build/FixtureApp.app app/build/freefall-client; do /usr/bin/codesign --verify --strict "$bin"; done
